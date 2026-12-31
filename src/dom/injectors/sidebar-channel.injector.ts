@@ -7,9 +7,7 @@ import {
   updateViewerCountElement,
 } from '../extension-elements';
 import {
-  getVisibleText,
   hasNativeSidebarViewerCount,
-  isCompactViewerCountText,
   isLiveText,
 } from '../native-count-detector';
 import { getKickChannelSlugFromHref } from '../slug';
@@ -86,31 +84,28 @@ export function updateSidebarChannelViewerCounts(
       continue;
     }
 
-    if (!stream) {
-      // Keep any existing count element rather than removing it: state may be
-      // temporarily stale (e.g. Kick cached the sidebar API and didn't refetch
-      // after navigation) while the channel is still live. Removing and then
-      // re-adding on the next capture causes a visible flicker. Channels that
-      // go offline lose their Kick sidebar row entirely, so stale elements
-      // never linger on rows that shouldn't have them.
-      if (!findViewerCountElement(row, TARGET)) {
-        summary.skippedNoData += 1;
-      }
+    const existing = findViewerCountElement(row, TARGET);
+    if (!stream && !existing) {
+      summary.skippedNoData += 1;
       continue;
     }
 
     const statusContainer = findSidebarStatusContainer(row);
-
-    if (statusContainer && hasNativeSidebarViewerCount(statusContainer)) {
+    if (!statusContainer || hasNativeSidebarViewerCount(statusContainer)) {
       summary.removed += removeViewerCountElements(row, TARGET);
-      summary.skippedNative += 1;
+      if (statusContainer) summary.skippedNative += 1;
       continue;
     }
 
-    const insertionTarget = statusContainer ?? row;
-    const element =
-      findViewerCountElement(row, TARGET) ?? createViewerCountElement('span');
+    // Retain a stale count only while the same channel still shows LIVE.
+    if (!stream) {
+      if (existing?.dataset.kvcSlug !== slug || existing.parentElement !== statusContainer) {
+        summary.removed += removeViewerCountElements(row, TARGET);
+      }
+      continue;
+    }
 
+    const element = existing ?? createViewerCountElement('span');
     const text = formatViewerCountLabel(stream.viewerCount);
 
     const changed = updateViewerCountElement(element, {
@@ -121,8 +116,8 @@ export function updateSidebarChannelViewerCounts(
       className: 'kvc-sidebar-count',
     });
 
-    if (element.parentElement !== insertionTarget) {
-      insertionTarget.append(element);
+    if (element.parentElement !== statusContainer) {
+      statusContainer.append(element);
     }
 
     if (changed) {
@@ -144,69 +139,17 @@ export function updateSidebarChannelViewerCounts(
 }
 
 function findSidebarStatusContainer(row: HTMLElement): HTMLElement | null {
-  let bestElement: HTMLElement | null = null;
-  let bestScore = 0;
-  const rowRect = row.getBoundingClientRect();
+  // Compact and transitioning rows have no status yet. Only use an actual
+  // LIVE label, never guess from the row width or a missing native number.
+  const textNodes = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+  for (let node = textNodes.nextNode(); node; node = textNodes.nextNode()) {
+    if (!isLiveText(node.nodeValue ?? '')) continue;
 
-  // Re-discover the status container on every update. Kick keeps our element
-  // when switching sidebar layouts, so its current parent may be the compact
-  // row even after the expanded status container has been rendered again.
-  // getVisibleText() ignores extension-owned elements, preventing the existing
-  // count from being selected as a status candidate during this scan.
-  for (const element of row.querySelectorAll<HTMLElement>('span, div, p')) {
-    const text = getVisibleText(element);
-
-    if (!text || text.length > 32) {
-      continue;
-    }
-
-    const score = scoreSidebarStatusCandidate(element, text, rowRect);
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestElement = element;
+    const label = node.parentElement;
+    if (label && label !== row) {
+      return label.parentElement === row ? label : label.parentElement;
     }
   }
 
-  if (!bestElement) {
-    return null;
-  }
-
-  return bestElement.parentElement instanceof HTMLElement
-    ? bestElement.parentElement
-    : bestElement;
-}
-
-function scoreSidebarStatusCandidate(
-  element: HTMLElement,
-  text: string,
-  rowRect: DOMRect,
-): number {
-  let score = 0;
-
-  if (isLiveText(text)) {
-    score += 6;
-  }
-
-  if (isCompactViewerCountText(text)) {
-    score += 6;
-  }
-
-  const elementRect = element.getBoundingClientRect();
-
-  if (
-    rowRect.width > 0 &&
-    elementRect.width > 0 &&
-    elementRect.left >= rowRect.left + rowRect.width * 0.55
-  ) {
-    score += 3;
-  }
-
-  if (score > 0 && element.childElementCount === 0) {
-    score += 2;
-  } else if (score > 0 && element.childElementCount <= 2) {
-    score += 1;
-  }
-
-  return score;
+  return null;
 }

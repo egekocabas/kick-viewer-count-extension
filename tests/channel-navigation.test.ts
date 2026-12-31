@@ -91,6 +91,57 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('sidebar layout changes', () => {
+  it('leaves compact and partially expanded rows alone until a LIVE label mounts', async () => {
+    const state = createState();
+    const visible = state.streamsBySlug.get('first-channel')!;
+    updateStreamState(state, [{ ...visible, showViewCount: true }]);
+    document.querySelector('aside')!.innerHTML = `
+      <a data-testid="sidebar-following-channel-3mr" href="/3mr"><img alt="3mr"></a>
+      <a data-testid="sidebar-recommended-channel-first-channel" href="/first-channel"><img alt="First"></a>`;
+    const [following, recommended] = document.querySelectorAll('aside a');
+    createDomInjectionController({ state }).start();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(document.querySelectorAll(sidebarSelector)).toHaveLength(0);
+
+    following!.insertAdjacentHTML('beforeend', '<span>3mr</span><div class="status"></div>');
+    recommended!.insertAdjacentHTML('beforeend', '<span>First</span><div class="status"></div>');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(document.querySelectorAll(sidebarSelector)).toHaveLength(0);
+
+    following!.querySelector('.status')!.innerHTML = '<span>LIVE</span>';
+    recommended!.querySelector('.status')!.innerHTML = '<span style="opacity:0">500</span>';
+    await vi.advanceTimersByTimeAsync(400);
+    expect(document.querySelectorAll(sidebarSelector)).toHaveLength(1);
+    expect(following!.querySelector('.status .kvc-sidebar-count')?.textContent).toBe('12.6K');
+    expect(recommended!.querySelector(sidebarSelector)).toBeNull();
+
+    following!.innerHTML = '<img alt="3mr">';
+    recommended!.innerHTML = '<img alt="First">';
+    await vi.advanceTimersByTimeAsync(400);
+    expect(document.querySelectorAll(sidebarSelector)).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('removes a retained badge when its label disappears, even after the API cache expires', () => {
+    const state = createState();
+    updateSidebarChannelViewerCounts(state);
+    expect(document.querySelector(sidebarSelector)).not.toBeNull();
+    vi.advanceTimersByTime(MAX_STREAM_AGE_MS + 1);
+    document.querySelector('aside div span')!.textContent = '12.6K';
+    updateSidebarChannelViewerCounts(state);
+    expect(document.querySelector(sidebarSelector)).toBeNull();
+  });
+
+  it('does not measure row geometry or duplicate a native count beside LIVE', () => {
+    const measure = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+    document.querySelector('aside div')!.insertAdjacentHTML('beforeend', '<span>12.6K</span>');
+    updateSidebarChannelViewerCounts(createState());
+    expect(document.querySelector(sidebarSelector)).toBeNull();
+    expect(measure).not.toHaveBeenCalled();
+  });
+});
+
 describe('channel header sidebar cache', () => {
   it('uses the existing sidebar data immediately after switching channels', () => {
     const state = createState();
