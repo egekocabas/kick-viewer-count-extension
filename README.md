@@ -57,6 +57,13 @@ Supported target browsers:
 - Mozilla Firefox
 - Microsoft Edge
 
+## What's new in 2.0.0
+
+- On Kick’s redesigned stream cards, hidden counts appear beside **LIVE** so the language label stays readable. Cards with a visible viewer count keep Kick’s own number.
+- Live channel headers show the full count again. Opening the channel profile keeps live counts off clips and past broadcasts.
+- When Kick reports a channel has gone offline, the extension clears its cached live badge.
+- The extension skips unrelated page activity and batches viewer count updates while streams load.
+
 ## Local Development
 
 Install dependencies and start a local WXT development build:
