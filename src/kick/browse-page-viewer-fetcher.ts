@@ -67,9 +67,8 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
       return;
     }
 
-    if (mutationDebounceTimer !== undefined) {
-      window.clearTimeout(mutationDebounceTimer);
-    }
+    // Keep the first deadline even if new cards keep arriving.
+    if (mutationDebounceTimer !== undefined) return;
 
     const sessionId = activeSessionId;
 
@@ -152,6 +151,10 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
       routeSessionSlugs.add(target.slug);
 
       const existingStream = getBestStreamBySlug(deps.state, target.slug, now);
+
+      if (existingStream?.isLive === false) {
+        continue;
+      }
 
       if (existingStream) {
         addedExistingPollId = trackLivestreamId(existingStream) || addedExistingPollId;
@@ -329,7 +332,7 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
 
     for (const card of document.querySelectorAll<HTMLElement>(LIVESTREAM_CARD_SELECTOR)) {
       const target = findLivestreamCardTarget(card);
-      if (target) {
+      if (target && !hasNativeLivestreamCardViewerCount(card, target.anchor)) {
         visibleSlugs.add(target.slug.toLowerCase());
       }
     }

@@ -84,6 +84,15 @@ export function ensureDomInjectionStyles(): void {
       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
     }
 
+    /* Share Kick's LIVE badge so the language label cannot cover the count. */
+    [data-nosnippet] > .kvc-card-count {
+      position: static;
+      padding: 0;
+      min-height: 0;
+      background: none;
+      box-shadow: none;
+    }
+
     .kvc-sidebar-count {
       display: inline-flex;
       align-items: center;

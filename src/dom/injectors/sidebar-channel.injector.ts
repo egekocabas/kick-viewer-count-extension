@@ -19,7 +19,7 @@ import {
 } from '@/src/kick/state';
 
 const TARGET = 'sidebar-channel';
-const SIDEBAR_ROW_SELECTOR = [
+export const SIDEBAR_ROW_SELECTOR = [
   'a[data-testid^="sidebar-following-channel-"]',
   'a[data-testid^="sidebar-recommended-channel-"]',
 ].join(', ');
@@ -80,6 +80,11 @@ export function updateSidebarChannelViewerCounts(
     }
 
     const stream = getBestStreamBySlug(state, slug);
+
+    if (stream?.isLive === false) {
+      summary.removed += removeViewerCountElements(row, TARGET);
+      continue;
+    }
 
     if (!stream) {
       // Keep any existing count element rather than removing it: state may be

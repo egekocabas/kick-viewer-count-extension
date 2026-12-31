@@ -10,6 +10,14 @@ export interface LivestreamCardTarget {
 export function findLivestreamCardTarget(
   card: HTMLElement,
 ): LivestreamCardTarget | null {
+  // Recorded videos and clips can have a channel avatar link too. If Kick
+  // identifies a thumbnail, only its own destination can identify a stream.
+  const thumbnail = card.querySelector<HTMLAnchorElement>('a[data-testid="media-card-thumbnail"]');
+  if (thumbnail) {
+    const slug = getKickChannelSlugFromHref(thumbnail.getAttribute('href'));
+    return slug ? { slug, anchor: thumbnail } : null;
+  }
+
   let fallback: LivestreamCardTarget | null = null;
 
   for (const anchor of card.querySelectorAll<HTMLAnchorElement>('a[href]')) {

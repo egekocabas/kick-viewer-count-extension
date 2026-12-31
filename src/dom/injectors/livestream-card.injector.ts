@@ -11,7 +11,7 @@ import {
   findLivestreamCardTarget,
   LIVESTREAM_CARD_SELECTOR,
 } from '../livestream-card-target';
-import { hasNativeLivestreamCardViewerCount } from '../native-count-detector';
+import { findCardStatusBadge, hasNativeLivestreamCardViewerCount } from '../native-count-detector';
 import {
   getBestStreamBySlug,
   type KickViewerCountState,
@@ -48,6 +48,8 @@ export function updateLivestreamCardViewerCounts(
   // entirely on any URL whose first path segment is a valid channel slug.
   const [firstSegment = ''] = window.location.pathname.split('/').filter(Boolean);
   if (normalizeKickChannelSlug(firstSegment) !== null) {
+    // Kick may reuse an already badged listing card during SPA navigation.
+    summary.removed = removeViewerCountElements(document, TARGET);
     return summary;
   }
 
@@ -70,25 +72,28 @@ export function updateLivestreamCardViewerCounts(
     }
 
     const stream = getBestStreamBySlug(state, cardTarget.slug);
-
-    if (!stream) {
-      if (isSlugInFlight?.(cardTarget.slug)) {
-        ensurePositionedContainer(cardTarget.anchor);
-        const spinnerEl = ensureSpinnerElement(cardTarget.anchor, TARGET);
-        if (spinnerEl.parentElement !== cardTarget.anchor) {
-          cardTarget.anchor.append(spinnerEl);
-        }
-      } else {
-        summary.removed += removeViewerCountElements(card, TARGET);
-        summary.skippedNoData += 1;
-      }
+    if (stream?.isLive === false || (!stream && !isSlugInFlight?.(cardTarget.slug))) {
+      summary.removed += removeViewerCountElements(card, TARGET);
+      summary.skippedNoData += 1;
       continue;
     }
 
-    ensurePositionedContainer(cardTarget.anchor);
+    const host = findCardStatusBadge(cardTarget.anchor) ?? cardTarget.anchor;
+    if (host === cardTarget.anchor) {
+      ensurePositionedContainer(host);
+    }
+
+    if (!stream) {
+      const spinnerEl = ensureSpinnerElement(host, TARGET);
+      if (spinnerEl.parentElement !== host) {
+        host.append(spinnerEl);
+      }
+      summary.removed += removeViewerCountElements(card, TARGET, spinnerEl);
+      continue;
+    }
 
     const element =
-      findViewerCountElement(cardTarget.anchor, TARGET) ??
+      findViewerCountElement(card, TARGET) ??
       createViewerCountElement('span');
 
     const text = formatViewerCountLabel(stream.viewerCount);
@@ -101,8 +106,8 @@ export function updateLivestreamCardViewerCounts(
       className: 'kvc-card-count',
     });
 
-    if (element.parentElement !== cardTarget.anchor) {
-      cardTarget.anchor.append(element);
+    if (element.parentElement !== host) {
+      host.append(element);
     }
 
     if (changed) {

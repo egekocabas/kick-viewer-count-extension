@@ -24,7 +24,7 @@ export function getKickChannelSlugFromHref(
   try {
     const url = new URL(href, baseUrl);
 
-    if (!isKickHost(url)) {
+    if (!isKickHost(url) || url.searchParams.has('clip')) {
       return null;
     }
 
@@ -37,7 +37,9 @@ export function getKickChannelSlugFromHref(
 export function getCurrentKickChannelSlug(
   location: Location = window.location,
 ): string | null {
-  return getKickChannelSlugFromPath(location.pathname);
+  return new URLSearchParams(location.search).has('clip')
+    ? null
+    : getKickChannelSlugFromPath(location.pathname);
 }
 
 export function getKickChannelSlugFromPath(pathname: string): string | null {

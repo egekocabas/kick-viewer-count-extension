@@ -288,23 +288,35 @@ function normalizeChannelDetailsPayload(
   value: unknown,
   metadata: StreamCaptureMetadata,
 ): NormalizedKickStream | undefined {
-  if (!isRecord(value) || !isRecord(value.livestream)) {
+  if (!isRecord(value)) {
     return undefined;
   }
 
-  const livestream = value.livestream;
-  const livestreamChannel = isRecord(livestream.channel)
+  const livestream = isRecord(value.livestream) ? value.livestream : undefined;
+  const livestreamChannel = isRecord(livestream?.channel)
     ? livestream.channel
     : undefined;
   const channelSlug =
     readNonEmptyString(value.slug)?.toLowerCase() ??
     readNonEmptyString(livestreamChannel?.slug)?.toLowerCase();
+  if (!channelSlug) {
+    return undefined;
+  }
+
+  // An explicit offline response supersedes cached live data. A partial
+  // payload with no livestream field is not evidence that the stream ended.
+  if (value.livestream === null || !readBoolean(livestream?.is_live ?? value.is_live, true)) {
+    return createBaseStream(metadata, channelSlug, 0, { isLive: false, showViewCount: false });
+  }
+  if (!livestream) {
+    return undefined;
+  }
+
   const viewerCount =
     readFiniteNumber(livestream.viewer_count) ??
     readFiniteNumber(livestream.viewers);
-  const isLive = readBoolean(livestream.is_live ?? value.is_live, true);
 
-  if (!channelSlug || viewerCount === undefined || !isLive) {
+  if (viewerCount === undefined) {
     return undefined;
   }
 

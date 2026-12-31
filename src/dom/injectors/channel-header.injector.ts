@@ -6,6 +6,7 @@ import {
   updateViewerCountElement,
 } from '../extension-elements';
 import { formatViewerCountFull } from '../format-viewer-count';
+import { LIVESTREAM_CARD_SELECTOR } from '../livestream-card-target';
 import {
   hasNativeChannelHeaderViewerCount,
   hasNativeChannelPageViewerCount,
@@ -18,8 +19,32 @@ import {
 } from '@/src/kick/state';
 
 const TARGET = 'channel-header';
+export const CHANNEL_USERNAME_SELECTOR = '[data-testid="channel-username"], #channel-username';
+export const SHARE_BUTTON_SELECTOR =
+  'button[aria-haspopup="dialog"][data-icon-only="true"][data-variant="transparent"]';
 
-function findShareRow(): HTMLElement | null {
+// Plain watching text can change without a test ID. Remember the row without
+// retaining detached headers or searching unrelated subtrees on each mutation.
+const shareRows = new WeakSet<Element>();
+export function isChannelShareRow(element: Element): boolean {
+  return shareRows.has(element);
+}
+
+function findShareRow(username: HTMLElement): HTMLElement | null {
+  // The redesigned header wraps both action rows independently. Find the
+  // share dialog by its button attributes without relying on translations.
+  if (username.matches('[data-testid="channel-username"]')) {
+    let root = username.parentElement;
+    while (root && !root.matches('main, body')) {
+      const share = root.querySelector<HTMLElement>(SHARE_BUTTON_SELECTOR);
+      if (share && !share.closest(LIVESTREAM_CARD_SELECTOR)) {
+        return share.parentElement;
+      }
+      root = root.parentElement;
+    }
+    return null;
+  }
+
   const subButton = document.querySelector<HTMLElement>('[data-testid="sub-button"]');
   const buttonsRow = subButton?.parentElement;
   const container = buttonsRow?.parentElement;
@@ -62,20 +87,30 @@ export function updateChannelHeaderViewerCount(
 
   summary.scanned = 1;
 
-  const usernameElement = document.querySelector<HTMLElement>('#channel-username');
+  const usernameElement = document.querySelector<HTMLElement>(CHANNEL_USERNAME_SELECTOR);
   const stream = getBestStreamBySlug(state, slug);
   const viewerCount = stream?.viewerCount ?? getRetainedSidebarViewerCount(slug);
 
-  if (!usernameElement || viewerCount === null || stream?.isLive === false) {
+  if (
+    !usernameElement ||
+    usernameElement.closest(LIVESTREAM_CARD_SELECTOR) ||
+    viewerCount === null ||
+    stream?.isLive === false
+  ) {
     summary.removed += removeExisting(existing);
     summary.skippedNoData += viewerCount === null ? 1 : 0;
     return summary;
   }
 
-  const livestreamTitle = document.querySelector<HTMLElement>(
-    '[data-testid="livestream-title"]',
-  );
-  const headerRoot = findHeaderRoot(usernameElement, livestreamTitle);
+  const redesigned = usernameElement.matches('[data-testid="channel-username"]');
+  const livestreamTitle = redesigned
+    ? null
+    : document.querySelector<HTMLElement>('[data-testid="livestream-title"]');
+  const shareRow = findShareRow(usernameElement);
+  if (shareRow) shareRows.add(shareRow);
+  const headerRoot = redesigned
+    ? shareRow ?? usernameElement.parentElement
+    : findHeaderRoot(usernameElement, livestreamTitle);
 
   if (
     hasNativeChannelPageViewerCount() ||
@@ -98,7 +133,6 @@ export function updateChannelHeaderViewerCount(
     className: 'kvc-channel-header-count',
   });
 
-  const shareRow = findShareRow();
   if (shareRow) {
     if (element.parentElement !== shareRow || element !== shareRow.firstElementChild) {
       shareRow.prepend(element);
