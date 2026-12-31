@@ -3,6 +3,7 @@ import { createDomInjectionController } from '@/src/dom/dom-injection-controller
 import { getViewerCountSelector } from '@/src/dom/extension-elements';
 import { updateChannelHeaderViewerCount } from '@/src/dom/injectors/channel-header.injector';
 import { updateSidebarChannelViewerCounts } from '@/src/dom/injectors/sidebar-channel.injector';
+import { normalizeChannelDetails } from '@/src/kick/normalize';
 import { createKickViewerCountState, MAX_STREAM_AGE_MS, updateStreamState } from '@/src/kick/state';
 
 vi.mock('@/src/utils/devLogger', () => ({
@@ -90,6 +91,57 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('sidebar layout changes', () => {
+  it('leaves compact and partially expanded rows alone until a LIVE label mounts', async () => {
+    const state = createState();
+    const visible = state.streamsBySlug.get('first-channel')!;
+    updateStreamState(state, [{ ...visible, showViewCount: true }]);
+    document.querySelector('aside')!.innerHTML = `
+      <a data-testid="sidebar-following-channel-3mr" href="/3mr"><img alt="3mr"></a>
+      <a data-testid="sidebar-recommended-channel-first-channel" href="/first-channel"><img alt="First"></a>`;
+    const [following, recommended] = document.querySelectorAll('aside a');
+    createDomInjectionController({ state }).start();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(document.querySelectorAll(sidebarSelector)).toHaveLength(0);
+
+    following!.insertAdjacentHTML('beforeend', '<span>3mr</span><div class="status"></div>');
+    recommended!.insertAdjacentHTML('beforeend', '<span>First</span><div class="status"></div>');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(document.querySelectorAll(sidebarSelector)).toHaveLength(0);
+
+    following!.querySelector('.status')!.innerHTML = '<span>LIVE</span>';
+    recommended!.querySelector('.status')!.innerHTML = '<span style="opacity:0">500</span>';
+    await vi.advanceTimersByTimeAsync(400);
+    expect(document.querySelectorAll(sidebarSelector)).toHaveLength(1);
+    expect(following!.querySelector('.status .kvc-sidebar-count')?.textContent).toBe('12.6K');
+    expect(recommended!.querySelector(sidebarSelector)).toBeNull();
+
+    following!.innerHTML = '<img alt="3mr">';
+    recommended!.innerHTML = '<img alt="First">';
+    await vi.advanceTimersByTimeAsync(400);
+    expect(document.querySelectorAll(sidebarSelector)).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('removes a retained badge when its label disappears, even after the API cache expires', () => {
+    const state = createState();
+    updateSidebarChannelViewerCounts(state);
+    expect(document.querySelector(sidebarSelector)).not.toBeNull();
+    vi.advanceTimersByTime(MAX_STREAM_AGE_MS + 1);
+    document.querySelector('aside div span')!.textContent = '12.6K';
+    updateSidebarChannelViewerCounts(state);
+    expect(document.querySelector(sidebarSelector)).toBeNull();
+  });
+
+  it('does not measure row geometry or duplicate a native count beside LIVE', () => {
+    const measure = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+    document.querySelector('aside div')!.insertAdjacentHTML('beforeend', '<span>12.6K</span>');
+    updateSidebarChannelViewerCounts(createState());
+    expect(document.querySelector(sidebarSelector)).toBeNull();
+    expect(measure).not.toHaveBeenCalled();
+  });
+});
+
 describe('channel header sidebar cache', () => {
   it('uses the existing sidebar data immediately after switching channels', () => {
     const state = createState();
@@ -168,6 +220,95 @@ describe('channel header sidebar cache', () => {
   });
 });
 
+describe('redesigned channel header', () => {
+  beforeEach(() => {
+    document.querySelector('main')!.innerHTML = `
+      <div>
+        <div><h1 data-testid="channel-username"><button><span>first-channel</span></button></h1></div>
+        <div>
+          <div><div><button data-testid="sub-button">Subscribe</button></div></div>
+          <div><div id="actions">
+            <button aria-label="Share via" aria-haspopup="dialog" data-icon-only="true" data-variant="transparent"></button>
+            <button aria-label="Report" data-icon-only="true"></button>
+          </div></div>
+        </div>
+      </div>`;
+  });
+
+  it('uses the actual share row even without a livestream title', () => {
+    const state = createState();
+    updateChannelHeaderViewerCount(state);
+    updateChannelHeaderViewerCount(state);
+    expect(getHeaderCount()?.dataset.kvcCount).toBe('500');
+    expect(document.querySelector('#actions')!.firstElementChild).toBe(getHeaderCount());
+    expect(document.querySelectorAll(headerSelector)).toHaveLength(1);
+  });
+
+  it('reacts when native watching text changes outside the username column', async () => {
+    createDomInjectionController({ state: createState() }).start();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(getHeaderCount()).not.toBeNull();
+    document.querySelector('#actions')!.insertAdjacentHTML('afterbegin', '<div><span>500</span> watching</div>');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(getHeaderCount()).toBeNull();
+    document.querySelector('#actions div')!.remove();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(getHeaderCount()?.dataset.kvcCount).toBe('500');
+  });
+
+  it('can fall back to the heading when controls have not mounted', () => {
+    document.querySelector('main')!.innerHTML = '<h1 data-testid="channel-username">first-channel</h1>';
+    updateChannelHeaderViewerCount(createState());
+    expect(getHeaderCount()?.previousElementSibling).toBe(document.querySelector('h1'));
+  });
+
+  it('keeps the live count in the header when the username opens the profile on the same URL', async () => {
+    createDomInjectionController({ state: createState() }).start();
+    await vi.advanceTimersByTimeAsync(200);
+    document.querySelector('#actions')!.remove();
+    document.querySelector('main')!.insertAdjacentHTML('beforeend', `
+      <section>Recent broadcasts
+        <div data-testid="livestream-results-card">
+          <a data-testid="media-card-thumbnail" href="/first-channel"><img></a>
+          <div><div data-nosnippet>LIVE</div></div>
+          <button aria-haspopup="dialog" data-icon-only="true" data-variant="transparent"></button>
+        </div>
+      </section>
+      <section>Top clips
+        <div data-testid="livestream-results-card">
+          <a href="/first-channel/clips/123"><img></a>
+          <a href="/first-channel"><img></a>
+        </div>
+      </section>`);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(getHeaderCount()?.dataset.kvcCount).toBe('500');
+    expect(document.querySelector('main section [data-kvc-viewer-count]')).toBeNull();
+  });
+
+  it.each([null, { is_live: false, viewer_count: 100 }])(
+    'clears cached header and sidebar counts when Kick reports offline (%j)',
+    (livestream) => {
+      changePageUrl('3mr');
+      const state = createState();
+      updateSidebarChannelViewerCounts(state);
+      updateChannelHeaderViewerCount(state);
+      expect(getHeaderCount()?.dataset.kvcCount).toBe('12616');
+      const metadata = {
+        endpoint: 'CHANNEL_DETAILS' as const,
+        capturedAt: Date.now(),
+        requestUrl: 'https://kick.com/api/v2/channels/3mr',
+        pageUrl: window.location.href,
+      };
+      expect(normalizeChannelDetails({ slug: '3mr' }, metadata)).toEqual([]);
+      updateStreamState(state, normalizeChannelDetails({ slug: '3mr', livestream }, metadata));
+      updateSidebarChannelViewerCounts(state);
+      updateChannelHeaderViewerCount(state);
+      expect(getHeaderCount()).toBeNull();
+      expect(document.querySelector(sidebarSelector)).toBeNull();
+    },
+  );
+});
+
 describe('channel navigation DOM updates', () => {
   it('handles replacing a channel inside a container that already contains badges', async () => {
     const controller = createDomInjectionController({ state: createState() });
@@ -235,6 +376,28 @@ describe('channel navigation DOM updates', () => {
     navigation.dispatchEvent(new Event('currententrychange'));
     await vi.advanceTimersByTimeAsync(200);
     expect(getHeaderCount()?.dataset.kvcSlug).toBe('3mr');
+  });
+
+  it('ignores unrelated churn and batches relevant changes at the first deadline', async () => {
+    const onMutation = vi.fn();
+    createDomInjectionController({ state: createState(), onMutation }).start();
+    await vi.advanceTimersByTimeAsync(400);
+    onMutation.mockClear();
+    const activity = document.querySelector('#activity')!;
+    for (let i = 0; i < 10; i++) {
+      activity.innerHTML = `<span>${i}</span>`;
+      await vi.advanceTimersByTimeAsync(30);
+    }
+    expect(onMutation).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+
+    const scans = vi.spyOn(document, 'querySelectorAll');
+    for (let i = 0; i < 6; i++) {
+      document.querySelector('#channel-username')!.textContent = String(i);
+      await vi.advanceTimersByTimeAsync(35);
+    }
+    expect(scans.mock.calls.filter(([selector]) => selector.includes('sidebar-following-channel'))).toHaveLength(1);
+    expect(onMutation).toHaveBeenCalledTimes(1);
   });
 
   it('ignores chat and extension-owned updates without creating an update loop', async () => {

@@ -14,7 +14,7 @@ The extension does not use an external backend. It does not create user accounts
 
 The extension runs only on `https://kick.com/*`. It reads Kick page content and Kick API responses that the page loads in the browser, then adds viewer-count labels to matching Kick page elements when Kick has not already shown a native viewer count.
 
-On browse and category pages, Kick may render livestream cards without a client-side listing API response. In that case, the extension may make same-origin requests to `kick.com` endpoints such as channel details and current viewers. These requests are sent directly from the user's browser to Kick using the browser's normal Kick session context. The responses are used only in memory to update the current page.
+On the homepage, browse and category pages, Kick may render livestream cards without a client-side listing API response. In that case, the extension may make same-origin requests to `kick.com` endpoints such as channel details and current viewers. These requests are sent directly from the user's browser to Kick using the browser's normal Kick session context. The responses are used only in memory to update the current page.
 
 ## Local Storage
 

@@ -3,7 +3,12 @@ import {
   findLivestreamCardTarget,
   LIVESTREAM_CARD_SELECTOR,
 } from '@/src/dom/livestream-card-target';
-import { hasNativeLivestreamCardViewerCount } from '@/src/dom/native-count-detector';
+import {
+  findCardStatusBadge,
+  getVisibleText,
+  hasNativeLivestreamCardViewerCount,
+  isLiveText,
+} from '@/src/dom/native-count-detector';
 import { normalizeChannelDetails, normalizeCurrentViewers } from '@/src/kick/normalize';
 import {
   getBestStreamBySlug,
@@ -67,9 +72,8 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
       return;
     }
 
-    if (mutationDebounceTimer !== undefined) {
-      window.clearTimeout(mutationDebounceTimer);
-    }
+    // Keep the first deadline even if new cards keep arriving.
+    if (mutationDebounceTimer !== undefined) return;
 
     const sessionId = activeSessionId;
 
@@ -82,7 +86,7 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
   function handleUrlChange(): void {
     stopSession();
 
-    if (isBrowseOrCategoryRoute(window.location.pathname)) {
+    if (isListingRoute(window.location.pathname)) {
       startSession();
     }
   }
@@ -99,7 +103,7 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
     const sessionId = activeSessionId;
     void discoverAndFetchMissingCards(sessionId, 'url-change');
 
-    logger.info('Browse/category viewer fetch session started.', {
+    logger.info('Listing viewer fetch session started.', {
       pathname: window.location.pathname,
     });
   }
@@ -137,6 +141,7 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
     }
 
     const now = Date.now();
+    const isHome = window.location.pathname === '/';
     const missingSlugs = new Set<string>();
     let addedExistingPollId = false;
 
@@ -145,7 +150,16 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
     )) {
       const target = findLivestreamCardTarget(card);
 
-      if (!target || hasNativeLivestreamCardViewerCount(card, target.anchor)) {
+      if (!target) {
+        continue;
+      }
+
+      // Home mixes live carousels, recordings and cards still loading. Only
+      // request data for a confirmed LIVE badge without a captured count.
+      if (isHome) {
+        const badge = findCardStatusBadge(target.anchor);
+        if (!badge || !isLiveText(getVisibleText(badge))) continue;
+      } else if (hasNativeLivestreamCardViewerCount(card, target.anchor)) {
         continue;
       }
 
@@ -153,10 +167,14 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
 
       const existingStream = getBestStreamBySlug(deps.state, target.slug, now);
 
+      if (existingStream?.isLive === false) {
+        continue;
+      }
+
       if (existingStream) {
         addedExistingPollId = trackLivestreamId(existingStream) || addedExistingPollId;
 
-        if (parseNumericLivestreamId(existingStream.livestreamId) !== undefined) {
+        if (isHome || parseNumericLivestreamId(existingStream.livestreamId) !== undefined) {
           continue;
         }
       }
@@ -200,7 +218,7 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
 
     deps.scheduleUpdate('network-data');
 
-    logger.info('Fetching missing browse/category viewer counts.', {
+    logger.info('Fetching missing listing viewer counts.', {
       reason,
       count: slugsToFetch.length,
       routeSessionSlugs: routeSessionSlugs.size,
@@ -224,7 +242,13 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
       }
     }
 
-    if (!isCurrentSession(sessionId) || entries.length === 0) {
+    if (!isCurrentSession(sessionId)) {
+      return;
+    }
+
+    if (entries.length === 0) {
+      // Clear any loading indicators even when all requests failed.
+      deps.scheduleUpdate('network-data');
       return;
     }
 
@@ -240,7 +264,7 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
     deps.scheduleUpdate('network-data');
     ensurePollingScheduled(sessionId);
 
-    logger.info('Browse/category viewer counts updated from channel details.', {
+    logger.info('Listing viewer counts updated from channel details.', {
       normalizedEntries: entries.length,
       addedPollIds,
       totalTrackedPollIds: trackedLivestreamIds.size,
@@ -293,7 +317,7 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
       if (!isAbortError(error)) {
         setRetryCooldown(slug);
         logger.warn(
-          `Failed to fetch channel details for browse/category card "${slug}": ${formatError(error)}`,
+          `Failed to fetch channel details for listing card "${slug}": ${formatError(error)}`,
         );
       }
 
@@ -329,7 +353,7 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
 
     for (const card of document.querySelectorAll<HTMLElement>(LIVESTREAM_CARD_SELECTOR)) {
       const target = findLivestreamCardTarget(card);
-      if (target) {
+      if (target && !hasNativeLivestreamCardViewerCount(card, target.anchor)) {
         visibleSlugs.add(target.slug.toLowerCase());
       }
     }
@@ -404,7 +428,7 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
       } catch (error) {
         if (!isAbortError(error)) {
           logger.warn(
-            `Failed to poll browse/category current viewers for livestream IDs ${batch.join(',')}: ${formatError(error)}`,
+            `Failed to poll current viewers for livestream IDs ${batch.join(',')}: ${formatError(error)}`,
           );
         }
       }
@@ -419,7 +443,7 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
 
       deps.scheduleUpdate('network-data');
 
-      logger.info('Browse/category current viewers updated from poll.', {
+      logger.info('Listing current viewers updated from poll.', {
         normalizedEntries: entries.length,
         totalKnownCurrentViewerLivestreamIds:
           summary.totalCurrentViewerLivestreamIds,
@@ -471,10 +495,10 @@ export function createBrowsePageViewerFetcher(): BrowsePageViewerFetcher {
   };
 }
 
-function isBrowseOrCategoryRoute(pathname: string): boolean {
+function isListingRoute(pathname: string): boolean {
   const firstSegment = pathname.split('/').filter(Boolean)[0];
 
-  return firstSegment === 'browse' || firstSegment === 'category';
+  return pathname === '/' || firstSegment === 'browse' || firstSegment === 'category';
 }
 
 function createCurrentViewersUrl(livestreamIds: number[]): URL {

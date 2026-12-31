@@ -6,14 +6,26 @@ const COMPACT_VIEWER_COUNT_PATTERN =
   /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*[km]?$/i;
 const CHANNEL_PAGE_VIEWER_COUNT_SELECTOR = '[data-testid="viewer-count"]';
 
+// In the new layout the thumbnail's next sibling holds both the status
+// and language badges. Limit detection to the status, excluding card titles.
+export function findCardStatusBadge(thumbnail: HTMLElement): HTMLElement | null {
+  const overlay = thumbnail.nextElementSibling;
+  if (!(overlay instanceof HTMLElement) || !thumbnail.matches('[data-testid="media-card-thumbnail"]')) {
+    return null;
+  }
+
+  const badge = overlay.querySelector<HTMLElement>(':scope > [data-nosnippet]');
+  return badge && !shouldIgnoreElement(overlay) && !shouldIgnoreElement(badge) ? badge : null;
+}
+
 export function hasNativeLivestreamCardViewerCount(
   card: HTMLElement,
   thumbnailLink?: HTMLElement | null,
 ): boolean {
-  const searchRoot =
+  const thumbnail =
     thumbnailLink ??
-    card.querySelector<HTMLElement>('[data-testid="media-card-thumbnail"]') ??
-    card;
+    card.querySelector<HTMLElement>('[data-testid="media-card-thumbnail"]');
+  const searchRoot = thumbnail ? findCardStatusBadge(thumbnail) ?? thumbnail : card;
   const visibleText = getVisibleText(searchRoot);
 
   return (

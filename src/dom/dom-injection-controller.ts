@@ -3,9 +3,18 @@ import {
   VIEWER_COUNT_SELECTOR,
   ensureDomInjectionStyles,
 } from './extension-elements';
-import { updateChannelHeaderViewerCount } from './injectors/channel-header.injector';
+import {
+  CHANNEL_USERNAME_SELECTOR,
+  isChannelShareRow,
+  SHARE_BUTTON_SELECTOR,
+  updateChannelHeaderViewerCount,
+} from './injectors/channel-header.injector';
 import { updateLivestreamCardViewerCounts } from './injectors/livestream-card.injector';
-import { updateSidebarChannelViewerCounts } from './injectors/sidebar-channel.injector';
+import {
+  SIDEBAR_ROW_SELECTOR,
+  updateSidebarChannelViewerCounts,
+} from './injectors/sidebar-channel.injector';
+import { LIVESTREAM_CARD_SELECTOR } from './livestream-card-target';
 import {
   getKnownStreamCount,
   type KickViewerCountState,
@@ -99,6 +108,7 @@ export function createDomInjectionController(
   function handleDomReady(): void {
     installMutationObserverWhenReady();
     scheduleUpdate('mutation');
+    options.onMutation?.();
   }
 
   function handleUrlChange(): void {
@@ -112,8 +122,11 @@ export function createDomInjectionController(
     }
 
     observer = new MutationObserver((mutations) => {
+      // The scheduled pass reads the latest DOM, including later changes.
+      if (updateTimer !== undefined && pendingReason === 'mutation') return;
+
       for (const mutation of mutations) {
-        if (!isExtensionOwnedMutation(mutation) && !isExcludedSubtreeMutation(mutation)) {
+        if (affectsViewerCounts(mutation) && !isExtensionOwnedMutation(mutation)) {
           scheduleUpdate('mutation');
           options.onMutation?.();
           return;
@@ -188,14 +201,40 @@ function dispatchUrlChangeIfNeeded(previousUrl: string): void {
 }
 
 const CHAT_SUBTREE_SELECTOR = '#chatroom-messages, #channel-chatroom';
+const COUNT_TARGET_SELECTOR = [
+  LIVESTREAM_CARD_SELECTOR,
+  SIDEBAR_ROW_SELECTOR,
+  CHANNEL_USERNAME_SELECTOR,
+  SHARE_BUTTON_SELECTOR,
+  '#channel-header',
+  '[data-testid="livestream-title"]',
+  '[data-testid="sub-button"]',
+  '[data-testid="viewer-count"]',
+  VIEWER_COUNT_SELECTOR,
+].join(', ');
 
-function isExcludedSubtreeMutation(mutation: MutationRecord): boolean {
-  const el =
-    mutation.target instanceof Element
-      ? mutation.target
-      : (mutation.target as Text).parentElement;
+// Ignore player timers, ticker text and other unrelated activity. Check the
+// changed subtrees as well as the target so SPA mounts/removals still count.
+function affectsViewerCounts(mutation: MutationRecord): boolean {
+  const el = mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
+  if (!el || el.closest(CHAT_SUBTREE_SELECTOR)) {
+    return false;
+  }
 
-  return el ? el.closest(CHAT_SUBTREE_SELECTOR) !== null : false;
+  if (isChannelShareRow(el) || el.closest(COUNT_TARGET_SELECTOR)) {
+    return true;
+  }
+
+  for (const node of [...mutation.addedNodes, ...mutation.removedNodes]) {
+    if (
+      node instanceof Element &&
+      (node.matches(COUNT_TARGET_SELECTOR) || node.querySelector(COUNT_TARGET_SELECTOR))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function isExtensionOwnedMutation(mutation: MutationRecord): boolean {
