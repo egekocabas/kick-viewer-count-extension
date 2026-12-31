@@ -47,7 +47,7 @@
 
 ---
 
-Kick Viewer Count is a browser extension for Kick.com that shows viewer counts that are not displayed by the site. It captures data Kick pages already load and injects viewer count indicators on livestream cards, the sidebar, and channel headers where no native count is shown. On browse and category listing pages, where Kick may server-render cards without client-side listing API traffic, the extension makes same-origin Kick API requests for only the cards missing native counts.
+Kick Viewer Count is a browser extension for Kick.com that shows viewer counts that are not displayed by the site. It captures data Kick pages already load and injects viewer count indicators on livestream cards, the sidebar, and channel headers where no native count is shown. On Home, Browse and category pages, the extension can request missing counts directly from Kick. On Home, it only requests channel details for cards marked LIVE when no fresh count is available.
 
 All captured data stays in memory during the page session. The extension does not use an external backend and does not transmit viewer-count data outside the local browser.
 
@@ -121,7 +121,7 @@ Current DOM injectors target:
 - Sidebar following and recommended channel rows
 - Live channel headers
 
-DOM updates are batched within a short fixed window after SPA navigation, DOM mutations, and content script initialization, so ongoing page activity cannot keep postponing a count update. When switching channels, the header uses cached data immediately; if that data has expired, it can reuse the exact count still displayed in the matching sidebar row until fresh data arrives. On `/browse` and `/category/*` routes, the content script actively fetches same-origin channel details for missing-count cards and polls `/current-viewers` for the discovered livestream IDs while the user remains on that route.
+DOM updates are batched within a short fixed window after SPA navigation, DOM mutations, and content script initialization, so ongoing page activity cannot keep postponing a count update. When switching channels, the header uses cached data immediately; if that data has expired, it can reuse the exact count still displayed in the matching sidebar row until fresh data arrives. On `/`, `/browse` and `/category/*` routes, the content script actively fetches same-origin channel details for missing-count cards and polls `/current-viewers` for the discovered livestream IDs while the user remains on that route.
 
 ## License
 

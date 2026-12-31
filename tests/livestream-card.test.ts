@@ -250,6 +250,53 @@ describe('livestream card injection', () => {
   });
 });
 
+describe('homepage discovery', () => {
+  it('fills only the uncached LIVE card in a lazily mounted homepage carousel', async () => {
+    vi.useFakeTimers();
+    const state = stateWithStream();
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ slug: 'first', livestream: { id: 987, viewer_count: 4321 } }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const fetcher = createBrowsePageViewerFetcher();
+    fetcher.init(state, () => updateLivestreamCardViewerCounts(state, fetcher.isSlugInFlight));
+    const first = renderOverlayCard(liveBadge, 'first');
+    const native = renderOverlayCard(overlayCount, 'second');
+    renderOverlayCard(liveBadge, 'example');
+    renderOverlayCard('', 'loading');
+    renderOverlayCard('<span>01:23:45</span>', 'recording');
+    fetcher.onMutation();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]![0])).toBe('https://kick.com/api/v2/channels/first');
+    expect(first.querySelector<HTMLElement>('[data-nosnippet] .kvc-card-count')?.dataset.kvcCount).toBe('4321');
+    expect(native.querySelector(VIEWER_COUNT_SELECTOR)).toBeNull();
+    fetcher.onMutation();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    window.history.replaceState(null, '', '/first');
+    fetcher.onUrlChange();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('removes the spinner after a failed homepage request and respects the retry cooldown', async () => {
+    vi.useFakeTimers();
+    const card = renderOverlayCard(liveBadge);
+    const state = createKickViewerCountState();
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 503 });
+    vi.stubGlobal('fetch', fetchMock);
+    const fetcher = createBrowsePageViewerFetcher();
+    fetcher.init(state, () => updateLivestreamCardViewerCounts(state, fetcher.isSlugInFlight));
+    expect(card.querySelector('[data-kvc-loading]')).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(card.querySelector(VIEWER_COUNT_SELECTOR)).toBeNull();
+    fetcher.onMutation();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('browse/category discovery', () => {
   it('fetches a missing count during continuous card changes without delaying the first scan', async () => {
     vi.useFakeTimers();
